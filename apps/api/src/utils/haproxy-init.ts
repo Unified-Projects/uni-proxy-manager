@@ -24,6 +24,7 @@ import {
   isCertificateServable,
   type CertificateForServing,
 } from "@uni-proxy-manager/shared/domain-status";
+import { collectBackendCaFiles, syncBackendCaFiles } from "./backend-tls";
 
 /**
  * Ensure a directory exists, creating it if necessary
@@ -64,6 +65,15 @@ async function generateConfig(): Promise<string> {
       },
     });
     await ensureHaproxyPemFiles(allDomains, certsDir);
+    const backendCaFiles = collectBackendCaFiles(
+      certsDir,
+      "backend",
+      allDomains.flatMap((d) => d.backends),
+    );
+    await syncBackendCaFiles(certsDir, backendCaFiles, { prune: false });
+    const backendCaPaths = new Map(
+      backendCaFiles.map((file) => [file.backendId, file.path]),
+    );
 
     // Collect all site IDs from site-type backends to fetch their active deployment info
     const siteIds = allDomains
@@ -95,6 +105,10 @@ async function generateConfig(): Promise<string> {
         hostname: domain.hostname,
         sslEnabled,
         forceHttps: domain.forceHttps && sslEnabled,
+        hsts: {
+          enabled: domain.hstsEnabled,
+          includeSubdomains: domain.hstsIncludeSubdomains,
+        },
         maintenanceEnabled: domain.maintenanceEnabled,
         maintenanceBypassIps: (domain.maintenanceBypassIps as string[]) || [],
         errorPagePath: domain.errorPageId
@@ -137,6 +151,10 @@ async function generateConfig(): Promise<string> {
               healthCheckRise: b.healthCheckRiseThreshold,
               enabled: b.enabled,
               isBackup: b.isBackup,
+              hostRewrite: b.hostRewrite || undefined,
+              tlsVerify: b.tlsVerify,
+              tlsCaFile: backendCaPaths.get(b.id),
+              tlsLegacyCiphers: b.tlsLegacyCiphers,
             };
           }),
       };

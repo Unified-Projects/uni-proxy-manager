@@ -81,7 +81,7 @@ defaults
 
 # Stats frontend
 frontend stats
-    bind *:8404
+    bind 127.0.0.1:8404
     mode http
     stats enable
     stats uri /stats
@@ -133,7 +133,4 @@ echo "  3. Start the services:"
 echo "     docker compose up -d"
 echo "  4. Access the dashboard at:"
 echo "     http://localhost:${DASHBOARD_PORT:-3000}"
-echo ""
-echo "HAProxy stats available at:"
-echo "  http://localhost:${HAPROXY_STATS_PORT:-8404}/stats"
 echo ""

@@ -6,6 +6,7 @@ import { db } from "@uni-proxy-manager/database";
 import { backends, domains, sites } from "@uni-proxy-manager/database/schema";
 import { eq } from "drizzle-orm";
 import { validateAddressForSSRF, validatePort } from "@uni-proxy-manager/shared";
+import { hostRewriteSchema, resolveCaBundleInput } from "../utils/backend-tls";
 
 const app = new Hono();
 
@@ -32,9 +33,13 @@ const createBackendSchema = z.object({
   loadBalanceMethod: z.enum(["roundrobin", "leastconn", "source", "first"]).default("roundrobin"),
   isBackup: z.boolean().default(false),
   // Request modification options
-  hostRewrite: z.string().optional(),
+  hostRewrite: hostRewriteSchema.optional(),
   pathPrefixAdd: z.string().optional(),
   pathPrefixStrip: z.string().optional(),
+  // Upstream TLS (HTTPS backends only)
+  tlsVerify: z.boolean().default(true),
+  tlsCaPem: z.string().optional(),
+  tlsLegacyCiphers: z.boolean().default(false),
 }).refine((data) => {
   // Validate based on backend type
   if (data.backendType === "static") {
@@ -66,9 +71,13 @@ const updateBackendSchema = z.object({
   enabled: z.boolean().optional(),
   isBackup: z.boolean().optional(),
   // Request modification options
-  hostRewrite: z.string().nullable().optional(),
+  hostRewrite: hostRewriteSchema.nullable().optional(),
   pathPrefixAdd: z.string().nullable().optional(),
   pathPrefixStrip: z.string().nullable().optional(),
+  // Upstream TLS (HTTPS backends only); null or "" clears the custom CA
+  tlsVerify: z.boolean().optional(),
+  tlsCaPem: z.string().nullable().optional(),
+  tlsLegacyCiphers: z.boolean().optional(),
 });
 
 // List all backends (optionally filtered by domain)
@@ -136,6 +145,11 @@ app.post("/", zValidator("json", createBackendSchema), async (c) => {
       }
     }
 
+    const caBundle = resolveCaBundleInput(data.tlsCaPem);
+    if (!caBundle.ok) {
+      return c.json({ error: caBundle.error }, 400);
+    }
+
     // Check if domain exists
     const domain = await db.query.domains.findFirst({
       where: eq(domains.id, data.domainId),
@@ -181,6 +195,9 @@ app.post("/", zValidator("json", createBackendSchema), async (c) => {
         hostRewrite: data.hostRewrite || null,
         pathPrefixAdd: data.pathPrefixAdd || null,
         pathPrefixStrip: data.pathPrefixStrip || null,
+        tlsVerify: data.tlsVerify,
+        tlsCaPem: caBundle.pem ?? null,
+        tlsLegacyCiphers: data.tlsLegacyCiphers,
       })
       .returning();
 
@@ -232,10 +249,17 @@ app.put("/:id", zValidator("json", updateBackendSchema), async (c) => {
       }
     }
 
+    const { tlsCaPem: tlsCaPemInput, ...fields } = data;
+    const caBundle = resolveCaBundleInput(tlsCaPemInput);
+    if (!caBundle.ok) {
+      return c.json({ error: caBundle.error }, 400);
+    }
+
     const [updated] = await db
       .update(backends)
       .set({
-        ...data,
+        ...fields,
+        ...(caBundle.pem !== undefined && { tlsCaPem: caBundle.pem }),
         updatedAt: new Date(),
       })
       .where(eq(backends.id, id))

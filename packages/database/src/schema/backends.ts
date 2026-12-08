@@ -77,6 +77,14 @@ export const backends = pgTable(
     /** Path prefix to strip from requests (e.g., "/legacy") */
     pathPrefixStrip: text("path_prefix_strip"),
 
+    // Upstream TLS (HTTPS backends only)
+    /** Verify the backend certificate chain and hostname */
+    tlsVerify: boolean("tls_verify").notNull().default(true),
+    /** PEM bundle trusted instead of the system CA store, e.g. a private CA */
+    tlsCaPem: text("tls_ca_pem"),
+    /** Also offer TLS 1.2 CBC and RSA key exchange suites, for legacy origins */
+    tlsLegacyCiphers: boolean("tls_legacy_ciphers").notNull().default(false),
+
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

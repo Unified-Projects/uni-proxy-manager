@@ -2,10 +2,21 @@
  * HAProxy configuration types for template generation
  */
 
+export interface HAProxyTlsDefaults {
+  bindCurves: string;
+  bindCiphers: string;
+  bindCiphersuites: string;
+  bindOptions: string;
+  serverCiphers: string;
+  serverCiphersuites: string;
+  serverOptions: string;
+}
+
 export interface HAProxyGlobalConfig {
   maxConnections: number;
   logFormat: string;
   statsSocket: string;
+  tls: HAProxyTlsDefaults;
 }
 
 export interface HAProxyDefaultsConfig {
@@ -26,10 +37,17 @@ export interface HAProxyBackendServer {
   backup?: boolean;
   /** Connect to backend using SSL (for HTTPS backends) */
   ssl?: boolean;
-  /** Send SNI header matching the request Host header */
-  sni?: boolean;
-  /** Override SNI with a specific hostname (used when hostRewrite is set) */
-  sniHost?: string;
+  /**
+   * Static SNI for health checks, which have no request Host header. When
+   * verification is on, the certificate presented to checks must match it.
+   */
+  checkSni?: string;
+  /** Verify the server certificate. Defaults to true for SSL servers. */
+  tlsVerify?: boolean;
+  /** CA bundle used to verify the server. Defaults to the system trust store. */
+  caFile?: string;
+  /** Also offer TLS 1.2 CBC and RSA key exchange suites to this server */
+  legacyCiphers?: boolean;
   healthCheck: {
     enabled: boolean;
     path: string;
@@ -76,6 +94,19 @@ export interface HAProxyUseBackend {
   condition?: string;
 }
 
+/**
+ * Strict-Transport-Security policy for a TLS frontend. Rules apply in order
+ * and the last match wins; a null value suppresses the header. Hosts that no
+ * rule matches get no header. Hostnames starting with "*." match any
+ * subdomain of the rest.
+ */
+export interface HAProxyHstsPolicy {
+  rules: Array<{
+    hostnames: string[];
+    value: string | null;
+  }>;
+}
+
 export interface HAProxyFrontend {
   name: string;
   mode: "http" | "tcp";
@@ -86,6 +117,7 @@ export interface HAProxyFrontend {
   httpRequestRules?: string[];
   httpResponseRules?: string[];
   captures?: string[];
+  hsts?: HAProxyHstsPolicy;
 }
 
 export interface HAProxyClusterPeer {
@@ -126,6 +158,13 @@ export interface DomainConfig {
   ipAccessControl?: DomainIpAccessConfig;
   securityHeaders?: DomainSecurityHeadersConfig;
   blockedRoutes?: DomainBlockedRouteConfig[];
+  /** Strict-Transport-Security settings. Omitted means enabled with includeSubDomains. */
+  hsts?: DomainHstsConfig;
+}
+
+export interface DomainHstsConfig {
+  enabled: boolean;
+  includeSubdomains: boolean;
 }
 
 export interface BackendConfig {
@@ -157,6 +196,12 @@ export interface BackendConfig {
   pathPrefixAdd?: string;
   /** Path prefix to strip from requests */
   pathPrefixStrip?: string;
+  /** Verify the certificate of HTTPS backends. Omitted means true. */
+  tlsVerify?: boolean;
+  /** Absolute path of a CA bundle that replaces the system trust store for this backend */
+  tlsCaFile?: string;
+  /** Also offer TLS 1.2 CBC and RSA key exchange suites, for legacy origins */
+  tlsLegacyCiphers?: boolean;
 }
 
 /**

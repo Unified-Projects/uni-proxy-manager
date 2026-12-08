@@ -217,9 +217,9 @@ docker logs uni-proxy-manager-workers 2>&1 | grep "Bot detected"
 
 ### View HAProxy Bot Blocks
 
-Check HAProxy stats for 403 responses:
+Check HAProxy stats for 403 responses. The stats page listens on loopback inside the HAProxy container and needs the stats password:
 ```bash
-curl http://localhost:8404/stats
+docker exec uni-proxy-manager-haproxy wget -qO- "http://admin:${UNI_PROXY_MANAGER_STATS_PASSWORD}@127.0.0.1:8404/stats;csv"
 ```
 
 Look for `hrsp_4xx` counter on frontends.
@@ -337,7 +337,6 @@ Response:
 - **Database Schema**: `packages/database/src/schema/domains.ts`
 - **Log Parser**: `apps/workers/src/processors/haproxy-log-parser.ts`
 - **HAProxy Config**: `packages/shared/src/haproxy/template.ts`
-- **HAProxy Template**: `docker/haproxy/haproxy.cfg.template`
 - **Migration**: `packages/database/migrations/0000_add_bot_filtering.sql`
 
 ## Future Enhancements

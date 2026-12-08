@@ -34,6 +34,12 @@ vi.mock("../../../../../packages/shared/src/config/env", () => ({
   getStatsConfig: () => ({
     user: "admin",
     password: "testpassword",
+    bind: "127.0.0.1:8404",
+  }),
+  getHaproxyRuntimeConfig: () => ({
+    socketGid: undefined,
+    healthBind: "127.0.0.1:8405",
+    tlsMlkem: true,
   }),
 }));
 
@@ -49,7 +55,7 @@ describe("HAProxy Template Generation", () => {
       expect(config.maxConnections).toBe(4096);
       expect(config.logFormat).toBe("raw");
       expect(config.statsSocket).toContain("/var/run/haproxy/haproxy.sock");
-      expect(config.statsSocket).toContain("mode 666");
+      expect(config.statsSocket).toContain("mode 660");
       expect(config.statsSocket).toContain("level admin");
     });
 
@@ -421,7 +427,7 @@ describe("HAProxy Template Generation", () => {
       const rendered = renderHAProxyConfig(config);
 
       expect(rendered).toContain("frontend stats");
-      expect(rendered).toContain("bind *:8404");
+      expect(rendered).toContain("bind 127.0.0.1:8404");
       expect(rendered).toContain("stats enable");
       expect(rendered).toContain("stats uri /stats");
     });

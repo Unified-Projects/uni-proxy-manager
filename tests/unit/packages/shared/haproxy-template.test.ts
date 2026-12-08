@@ -31,6 +31,12 @@ vi.mock("../../../../packages/shared/src/config/env", () => ({
   getStatsConfig: vi.fn().mockReturnValue({
     user: "admin",
     password: "secret123",
+    bind: "127.0.0.1:8404",
+  }),
+  getHaproxyRuntimeConfig: vi.fn().mockReturnValue({
+    socketGid: undefined,
+    healthBind: "127.0.0.1:8405",
+    tlsMlkem: true,
   }),
 }));
 
@@ -295,7 +301,7 @@ describe("HAProxy Template", () => {
       const rendered = renderHAProxyConfig(config);
 
       expect(rendered).toContain("frontend stats");
-      expect(rendered).toContain("bind *:8404");
+      expect(rendered).toContain("bind 127.0.0.1:8404");
       expect(rendered).toContain("stats auth admin:secret123");
     });
 
