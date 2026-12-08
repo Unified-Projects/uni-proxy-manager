@@ -37,6 +37,8 @@ const formSchema = z.object({
   displayName: z.string().optional(),
   sslEnabled: z.boolean(),
   forceHttps: z.boolean(),
+  hstsEnabled: z.boolean(),
+  hstsIncludeSubdomains: z.boolean(),
   acmeVerificationMethod: z.enum(["dns-01", "http-01", "none"]).optional(),
   acmeDnsProviderId: z.string().nullable().optional(),
   wwwRedirectEnabled: z.boolean(),
@@ -67,6 +69,8 @@ export function EditDomainDialog({
       displayName: domain.displayName || "",
       sslEnabled: domain.sslEnabled,
       forceHttps: domain.forceHttps,
+      hstsEnabled: domain.hstsEnabled,
+      hstsIncludeSubdomains: domain.hstsIncludeSubdomains,
       acmeVerificationMethod: domain.acmeVerificationMethod || "dns-01",
       acmeDnsProviderId: domain.acmeDnsProviderId || null,
       wwwRedirectEnabled: domain.wwwRedirectEnabled ?? false,
@@ -79,6 +83,8 @@ export function EditDomainDialog({
       displayName: domain.displayName || "",
       sslEnabled: domain.sslEnabled,
       forceHttps: domain.forceHttps,
+      hstsEnabled: domain.hstsEnabled,
+      hstsIncludeSubdomains: domain.hstsIncludeSubdomains,
       acmeVerificationMethod: domain.acmeVerificationMethod || "dns-01",
       acmeDnsProviderId: domain.acmeDnsProviderId || null,
       wwwRedirectEnabled: domain.wwwRedirectEnabled ?? false,
@@ -88,6 +94,8 @@ export function EditDomainDialog({
   }, [domain, form]);
 
   const sslEnabled = form.watch("sslEnabled");
+  const forceHttps = form.watch("forceHttps");
+  const hstsEnabled = form.watch("hstsEnabled");
   const acmeVerificationMethod = form.watch("acmeVerificationMethod");
   const wwwRedirectEnabled = form.watch("wwwRedirectEnabled");
   const subdomainAliases = form.watch("subdomainAliases");
@@ -119,6 +127,8 @@ export function EditDomainDialog({
           displayName: data.displayName || undefined,
           sslEnabled: data.sslEnabled,
           forceHttps: data.forceHttps,
+          hstsEnabled: data.hstsEnabled,
+          hstsIncludeSubdomains: data.hstsIncludeSubdomains,
           acmeVerificationMethod: data.acmeVerificationMethod,
           acmeDnsProviderId: data.acmeDnsProviderId,
           wwwRedirectEnabled: data.wwwRedirectEnabled,
@@ -144,7 +154,7 @@ export function EditDomainDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Edit Domain</DialogTitle>
           <DialogDescription>
@@ -212,6 +222,52 @@ export function EditDomainDialog({
                 </FormItem>
               )}
             />
+
+            {sslEnabled && forceHttps && (
+              <FormField
+                control={form.control}
+                name="hstsEnabled"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between rounded-lg border p-3">
+                    <div className="space-y-0.5">
+                      <FormLabel>HSTS</FormLabel>
+                      <FormDescription>
+                        Tell browsers to only use HTTPS for this domain for a year
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            )}
+
+            {sslEnabled && forceHttps && hstsEnabled && (
+              <FormField
+                control={form.control}
+                name="hstsIncludeSubdomains"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between rounded-lg border p-3">
+                    <div className="space-y-0.5">
+                      <FormLabel>HSTS Include Subdomains</FormLabel>
+                      <FormDescription>
+                        Apply HSTS to every subdomain, including ones not served here
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+            )}
 
             <FormField
               control={form.control}

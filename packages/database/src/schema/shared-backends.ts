@@ -46,6 +46,11 @@ export const sharedBackends = pgTable(
     pathPrefixAdd: text("path_prefix_add"),
     pathPrefixStrip: text("path_prefix_strip"),
 
+    // Upstream TLS (HTTPS backends only)
+    tlsVerify: boolean("tls_verify").notNull().default(true),
+    tlsCaPem: text("tls_ca_pem"),
+    tlsLegacyCiphers: boolean("tls_legacy_ciphers").notNull().default(false),
+
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

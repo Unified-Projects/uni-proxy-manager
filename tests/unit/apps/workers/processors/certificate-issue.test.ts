@@ -17,11 +17,15 @@ const {
   mockWhere,
   mockFindProvider,
   mockAcmeClient,
+  mockCreateEcdsaKey,
+  mockCreateCsr,
 } = vi.hoisted(() => ({
   mockQueueAdd: vi.fn(),
   mockSet: vi.fn(),
   mockWhere: vi.fn(),
   mockFindProvider: vi.fn(),
+  mockCreateEcdsaKey: vi.fn(),
+  mockCreateCsr: vi.fn(),
   mockAcmeClient: {
     createAccount: vi.fn(),
     createOrder: vi.fn(),
@@ -60,6 +64,7 @@ vi.mock("@uni-proxy-manager/shared/config", () => ({
 }));
 
 vi.mock("fs/promises", () => ({
+  chmod: vi.fn().mockResolvedValue(undefined),
   mkdir: vi.fn().mockResolvedValue(undefined),
   writeFile: vi.fn().mockResolvedValue(undefined),
   readFile: vi.fn().mockResolvedValue(Buffer.from("account-key")),
@@ -78,7 +83,8 @@ vi.mock("../../../../../apps/workers/node_modules/acme-client", () => ({
     return mockAcmeClient;
   }),
   crypto: {
-    createCsr: vi.fn().mockResolvedValue([Buffer.from("cert-key"), Buffer.from("csr")]),
+    createPrivateEcdsaKey: mockCreateEcdsaKey,
+    createCsr: mockCreateCsr,
     createPrivateKey: vi.fn().mockResolvedValue(Buffer.from("account-key")),
   },
 }));
@@ -89,6 +95,8 @@ vi.mock("bullmq", () => ({
   }),
 }));
 
+import { chmod, writeFile } from "fs/promises";
+import { join } from "path";
 import { processCertificateIssue } from "../../../../../apps/workers/src/processors/certificate-issue";
 
 const NOW = new Date("2026-10-23T12:00:00.000Z");
@@ -125,6 +133,8 @@ describe("Certificate Issue Processor", () => {
     mockWhere.mockResolvedValue(undefined);
     mockQueueAdd.mockResolvedValue(undefined);
     mockFindProvider.mockResolvedValue({ id: "dns-1", type: "cloudflare", credentials: {} });
+    mockCreateEcdsaKey.mockResolvedValue(Buffer.from("cert-key"));
+    mockCreateCsr.mockImplementation(async (_data: unknown, key: Buffer) => [key, Buffer.from("csr")]);
 
     mockAcmeClient.createAccount.mockResolvedValue({ status: "valid" });
     mockAcmeClient.createOrder.mockResolvedValue({ status: "pending" });
@@ -151,6 +161,24 @@ describe("Certificate Issue Processor", () => {
   });
 
   describe("first issuance", () => {
+    it("should issue an ECDSA P-384 certificate key and sign the CSR with it", async () => {
+      await processCertificateIssue(createJob());
+
+      expect(mockCreateEcdsaKey).toHaveBeenCalledWith("P-384");
+      expect(mockCreateCsr).toHaveBeenCalledWith(
+        { commonName: "app.example.com", altNames: [] },
+        Buffer.from("cert-key"),
+      );
+    });
+
+    it("should write the private key readable by its owner only", async () => {
+      await processCertificateIssue(createJob());
+
+      const keyPath = join("/data/certs", "domain-1", "key.pem");
+      expect(writeFile).toHaveBeenCalledWith(keyPath, "cert-key", { mode: 0o600 });
+      expect(chmod).toHaveBeenCalledWith(keyPath, 0o600);
+    });
+
     it("should mark the certificate as issuing before contacting the CA", async () => {
       await processCertificateIssue(createJob());
 

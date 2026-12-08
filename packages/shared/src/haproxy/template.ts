@@ -4,9 +4,12 @@ import type {
   HAProxyDefaultsConfig,
   HAProxyFrontend,
   HAProxyBackend,
+  HAProxyBackendServer,
   HAProxyACL,
   HAProxyUseBackend,
   HAProxyClusterPeer,
+  HAProxyHstsPolicy,
+  HAProxyTlsDefaults,
   DomainConfig,
   BackendConfig,
   SiteConfig,
@@ -21,17 +24,60 @@ import type {
   AnalyticsBackendConfig,
   AnalyticsConfig,
 } from "./types";
-import { getStatsConfig } from "../config/env";
+import { getHaproxyRuntimeConfig, getStatsConfig } from "../config/env";
 import { generateHAProxyBotPattern } from "../utils/bot-detection";
+
+export const TLS_CURVES_WITH_MLKEM =
+  "X25519MLKEM768:X25519:prime256v1:secp384r1";
+export const TLS_CURVES_CLASSICAL = "X25519:prime256v1:secp384r1";
+export const TLS12_CIPHERS =
+  "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+export const TLS13_CIPHERSUITES =
+  "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256";
+/** TLS 1.2 suites for origins that support neither AEAD with ECDHE nor TLS 1.3 */
+export const TLS12_LEGACY_SERVER_CIPHERS = `${TLS12_CIPHERS}:ECDHE-ECDSA-AES128-SHA256:ECDHE-RSA-AES128-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-RSA-AES256-SHA384:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA256:AES256-SHA256:AES128-SHA:AES256-SHA`;
+
+/**
+ * Sample expression for the SNI of proxied traffic. Backend Host rewrites run
+ * before the connection is made, so this is the Host the origin receives.
+ */
+const TRAFFIC_SNI_EXPRESSION = "req.hdr(host),field(1,:)";
+
+export const HSTS_MAX_AGE_SECONDS = 31536000;
+const HSTS_WITH_SUBDOMAINS = `max-age=${HSTS_MAX_AGE_SECONDS}; includeSubDomains`;
+const HSTS_HOST_ONLY = `max-age=${HSTS_MAX_AGE_SECONDS}`;
+const HSTS_VAR = "txn.hsts";
+
+/**
+ * TLS defaults applied to every bind and server line
+ */
+export function getDefaultTlsDefaults(mlkem: boolean): HAProxyTlsDefaults {
+  return {
+    bindCurves: mlkem ? TLS_CURVES_WITH_MLKEM : TLS_CURVES_CLASSICAL,
+    bindCiphers: TLS12_CIPHERS,
+    bindCiphersuites: TLS13_CIPHERSUITES,
+    bindOptions: "ssl-min-ver TLSv1.2 no-tls-tickets",
+    serverCiphers: TLS12_CIPHERS,
+    serverCiphersuites: TLS13_CIPHERSUITES,
+    serverOptions: "ssl-min-ver TLSv1.2",
+  };
+}
 
 /**
  * Default global configuration
  */
 export function getDefaultGlobalConfig(): HAProxyGlobalConfig {
+  const runtime = getHaproxyRuntimeConfig();
+  let statsSocket = "/var/run/haproxy/haproxy.sock mode 660 level admin";
+  if (runtime.socketGid !== undefined) {
+    statsSocket += ` gid ${runtime.socketGid}`;
+  }
+
   return {
     maxConnections: 4096,
     logFormat: "raw",
-    statsSocket: "/var/run/haproxy/haproxy.sock mode 666 level admin",
+    statsSocket,
+    tls: getDefaultTlsDefaults(runtime.tlsMlkem),
   };
 }
 
@@ -84,38 +130,58 @@ function renderGlobal(config: HAProxyGlobalConfig): string {
     `    log stdout format ${config.logFormat} local0`,
     `    maxconn ${config.maxConnections}`,
     `    stats socket ${config.statsSocket}`,
+    `    ssl-default-bind-curves ${config.tls.bindCurves}`,
+    `    ssl-default-bind-ciphers ${config.tls.bindCiphers}`,
+    `    ssl-default-bind-ciphersuites ${config.tls.bindCiphersuites}`,
+    `    ssl-default-bind-options ${config.tls.bindOptions}`,
+    `    ssl-default-server-ciphers ${config.tls.serverCiphers}`,
+    `    ssl-default-server-ciphersuites ${config.tls.serverCiphersuites}`,
+    `    ssl-default-server-options ${config.tls.serverOptions}`,
   ];
 
   return lines.join("\n") + "\n";
 }
 
 /**
- * Generate the stats frontend section with optional authentication
+ * Generate the stats frontend. The stats page is only served with
+ * authentication: without a configured password the listener is omitted.
  */
 function renderStatsFrontend(): string {
   const statsConfig = getStatsConfig();
+
+  if (!statsConfig.password) {
+    console.warn(
+      "[HAProxy] Stats page disabled: set UNI_PROXY_MANAGER_STATS_PASSWORD to enable it.",
+    );
+    return "";
+  }
+
   const lines = [
     "frontend stats",
-    "    bind *:8404",
+    `    bind ${statsConfig.bind}`,
     "    mode http",
     "    stats enable",
     "    stats uri /stats",
     "    stats refresh 10s",
+    `    stats auth ${statsConfig.user}:${statsConfig.password}`,
+    "    stats admin if TRUE",
   ];
 
-  // Add authentication if password is configured
-  if (statsConfig.password) {
-    lines.push(`    stats auth ${statsConfig.user}:${statsConfig.password}`);
-    lines.push("    stats admin if TRUE");
-  } else {
-    // Without auth, only allow admin from localhost for safety
-    lines.push("    acl is_localhost src 127.0.0.1");
-    lines.push("    stats admin if is_localhost");
-    // Log warning about unprotected stats
-    console.warn(
-      "[HAProxy] Stats page has no authentication configured. Set UNI_PROXY_MANAGER_STATS_PASSWORD for production.",
-    );
-  }
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * Generate the liveness endpoint used by container health checks. It returns
+ * a bare 200 and binds to loopback by default.
+ */
+function renderHealthFrontend(): string {
+  const { healthBind } = getHaproxyRuntimeConfig();
+  const lines = [
+    "frontend healthcheck",
+    `    bind ${healthBind}`,
+    "    mode http",
+    "    monitor-uri /healthz",
+  ];
 
   return lines.join("\n") + "\n";
 }
@@ -185,6 +251,10 @@ function renderFrontend(frontend: HAProxyFrontend): string {
     }
   }
 
+  if (frontend.hsts) {
+    lines.push(...renderHstsRequestRules(frontend.hsts));
+  }
+
   // Use backends
   for (const useBackend of frontend.useBackends) {
     if (useBackend.condition) {
@@ -206,7 +276,113 @@ function renderFrontend(frontend: HAProxyFrontend): string {
     }
   }
 
+  if (frontend.hsts) {
+    // A Strict-Transport-Security header sent by the origin is left untouched.
+    lines.push(
+      `    http-response set-header Strict-Transport-Security "%[var(${HSTS_VAR})]" if { var(${HSTS_VAR}) -m found } !{ res.hdr(strict-transport-security) -m found }`,
+    );
+  }
+
   return lines.join("\n") + "\n";
+}
+
+/**
+ * Request-phase rules that pick the Strict-Transport-Security value for the
+ * request's host. The response phase cannot read request headers, so the
+ * choice is carried in a transaction variable.
+ */
+function renderHstsRequestRules(policy: HAProxyHstsPolicy): string[] {
+  const lines: string[] = [];
+
+  for (const rule of policy.rules) {
+    const condition = hostMatchCondition(rule.hostnames);
+    if (!condition) continue;
+    if (rule.value === null) {
+      lines.push(`    http-request unset-var(${HSTS_VAR}) if ${condition}`);
+    } else {
+      lines.push(
+        `    http-request set-var(${HSTS_VAR}) str("${rule.value}") if ${condition}`,
+      );
+    }
+  }
+
+  return lines;
+}
+
+/**
+ * ACL condition matching the request host against hostnames, where "*."
+ * entries match any subdomain of the rest
+ */
+function hostMatchCondition(hostnames: string[]): string | null {
+  const exact = hostnames.filter((h) => !h.startsWith("*."));
+  const suffixes = hostnames
+    .filter((h) => h.startsWith("*."))
+    .map((h) => h.substring(1));
+
+  const terms: string[] = [];
+  if (exact.length > 0) {
+    terms.push(`{ hdr(host),field(1,:) -i ${exact.join(" ")} }`);
+  }
+  if (suffixes.length > 0) {
+    terms.push(`{ hdr(host),field(1,:) -i -m end ${suffixes.join(" ")} }`);
+  }
+  return terms.length > 0 ? terms.join(" || ") : null;
+}
+
+/**
+ * Strict-Transport-Security value for a domain, or null when it gets none.
+ * The header is only sent for domains that redirect HTTP to HTTPS.
+ */
+export function hstsHeaderValue(domain: DomainConfig): string | null {
+  if (!domain.sslEnabled || !domain.forceHttps || !domain.hsts?.enabled) {
+    return null;
+  }
+  return domain.hsts.includeSubdomains ? HSTS_WITH_SUBDOMAINS : HSTS_HOST_ONLY;
+}
+
+/**
+ * Build the HSTS policy for a TLS frontend, or undefined when no domain sends
+ * the header. Wildcard hostnames are applied first so that a specific domain
+ * overrides the wildcard covering it, including to suppress the header.
+ */
+export function buildHstsPolicy(
+  domains: DomainConfig[],
+): HAProxyHstsPolicy | undefined {
+  const wildcardRules: HAProxyHstsPolicy["rules"] = [];
+  const exactRules: HAProxyHstsPolicy["rules"] = [];
+
+  for (const domain of domains) {
+    const value = hstsHeaderValue(domain);
+    const hostnames = [domain.hostname, ...(domain.subdomainAliases ?? [])];
+    const wildcards = hostnames.filter((h) => h.startsWith("*."));
+    const exact = hostnames.filter((h) => !h.startsWith("*."));
+    if (value !== null && wildcards.length > 0) {
+      wildcardRules.push({ hostnames: wildcards, value });
+    }
+    if (exact.length > 0) {
+      exactRules.push({ hostnames: exact, value });
+    }
+  }
+
+  if (wildcardRules.length === 0) {
+    const rules = exactRules.filter((rule) => rule.value !== null);
+    return rules.length > 0 ? { rules } : undefined;
+  }
+
+  const suffixes = wildcardRules.flatMap((rule) =>
+    rule.hostnames.map((h) => h.substring(1).toLowerCase()),
+  );
+  const coveredByWildcard = (hostname: string) =>
+    suffixes.some((suffix) => hostname.toLowerCase().endsWith(suffix));
+
+  const rules = [
+    ...wildcardRules,
+    ...exactRules.filter(
+      (rule) =>
+        rule.value !== null || rule.hostnames.some(coveredByWildcard),
+    ),
+  ];
+  return { rules };
 }
 
 /**
@@ -275,20 +451,16 @@ function renderBackend(backend: HAProxyBackend): string {
 
     // SSL options for HTTPS backends
     if (server.ssl) {
-      serverLine += ` ssl verify none`;
-      if (server.sniHost) {
-        // Use specific SNI hostname (when hostRewrite is configured)
-        serverLine += ` sni str(${server.sniHost})`;
-      } else if (server.sni) {
-        // Use request Host header as SNI
-        serverLine += ` sni req.hdr(host)`;
-      }
+      serverLine += renderServerTls(server);
     }
 
     if (server.healthCheck.enabled) {
       serverLine += ` check`;
       if (server.ssl) {
         serverLine += ` check-ssl`;
+        if (server.checkSni) {
+          serverLine += ` check-sni ${server.checkSni}`;
+        }
       }
       serverLine += ` inter ${server.healthCheck.interval}s`;
       serverLine += ` fall ${server.healthCheck.fall}`;
@@ -309,6 +481,59 @@ function renderBackend(backend: HAProxyBackend): string {
   }
 
   return lines.join("\n") + "\n";
+}
+
+/**
+ * TLS options for a server line. SNI is the Host header of each request, and
+ * with "verify required" HAProxy matches the certificate against that SNI.
+ */
+function renderServerTls(server: HAProxyBackendServer): string {
+  let options = " ssl";
+  if (server.tlsVerify === false) {
+    options += " verify none";
+  } else {
+    options += ` verify required ca-file ${server.caFile ?? "@system-ca"}`;
+  }
+  options += ` sni ${TRAFFIC_SNI_EXPRESSION}`;
+  if (server.legacyCiphers) {
+    options += ` ciphers ${TLS12_LEGACY_SERVER_CIPHERS}`;
+  }
+  return options;
+}
+
+/**
+ * Static SNI for health checks: the Host rewrite without its port, otherwise
+ * the domain hostname. A wildcard hostname is not a name a server can be
+ * reached by, so checks to it send no SNI and verify the chain only.
+ */
+function healthCheckSni(
+  hostRewrite: string | undefined,
+  domainHostname: string,
+): string | undefined {
+  const host = hostRewrite ? hostRewrite.replace(/:\d+$/, "") : domainHostname;
+  return host.startsWith("*.") ? undefined : host;
+}
+
+/**
+ * TLS fields of a server built from a backend config
+ */
+function serverTlsFields(
+  backend: BackendConfig,
+  domainHostname: string,
+): Pick<
+  HAProxyBackendServer,
+  "ssl" | "checkSni" | "tlsVerify" | "caFile" | "legacyCiphers"
+> {
+  if (backend.protocol !== "https") {
+    return { ssl: false };
+  }
+  return {
+    ssl: true,
+    checkSni: healthCheckSni(backend.hostRewrite, domainHostname),
+    tlsVerify: backend.tlsVerify ?? true,
+    caFile: backend.tlsCaFile,
+    legacyCiphers: backend.tlsLegacyCiphers ?? false,
+  };
 }
 
 /**
@@ -499,6 +724,7 @@ export function generateHAProxyConfig(
         "request header Host len 64",
         "request header User-Agent len 256",
       ],
+      hsts: buildHstsPolicy(domains),
     };
 
     // Add ACME challenge bypass ACL to HTTPS frontend for consistency with route rules
@@ -721,9 +947,7 @@ export function generateHAProxyConfig(
         weight: b.weight,
         maxConnections: b.maxConnections,
         backup: b.isBackup,
-        // Enable SSL for HTTPS backends
-        ssl: b.protocol === "https",
-        sni: b.protocol === "https",
+        ...serverTlsFields(b, domain.hostname),
         healthCheck: {
           enabled: b.healthCheckEnabled,
           path: b.healthCheckPath,
@@ -756,10 +980,14 @@ export function generateHAProxyConfig(
           backend.httpRequestRules!.push(
             `set-header Host ${firstBackendWithRewrite.hostRewrite}`,
           );
-          // Also update SNI for SSL backends to use the rewritten host
+          // The rewritten Host applies to every server, so checks follow it
+          const checkSni = healthCheckSni(
+            firstBackendWithRewrite.hostRewrite,
+            domain.hostname,
+          );
           for (const server of backend.servers) {
-            if (server.ssl && server.sni) {
-              server.sniHost = firstBackendWithRewrite.hostRewrite;
+            if (server.ssl) {
+              server.checkSni = checkSni;
             }
           }
         }
@@ -840,8 +1068,13 @@ export function renderHAProxyConfig(config: HAProxyConfig): string {
 
   sections.push(renderGlobal(config.global));
   sections.push(renderResolvers());
-  sections.push(renderStatsFrontend());
   sections.push(renderDefaults(config.defaults));
+
+  const statsFrontend = renderStatsFrontend();
+  if (statsFrontend) {
+    sections.push(statsFrontend);
+  }
+  sections.push(renderHealthFrontend());
 
   if (config.clusterPeers && config.clusterPeers.length > 0) {
     sections.push(renderPeers(config.clusterPeers));
@@ -1208,13 +1441,15 @@ function generateRouteRuleBackends(
       }
 
       if (servers.length > 0) {
-        // Clone servers and update sniHost based on this route's target backend.
-        // Always explicitly set or clear sniHost so the cloned server doesn't
-        // inherit a stale value baked into the main domain backend.
+        // Clone servers and recompute the check SNI from this route's target
+        // backend, whose Host rewrite replaces the domain backend's.
         const clonedServers = servers.map((s) => {
           const cloned = { ...s };
-          if (cloned.ssl && cloned.sni) {
-            cloned.sniHost = targetBackendConfig.hostRewrite || undefined;
+          if (cloned.ssl) {
+            cloned.checkSni = healthCheckSni(
+              targetBackendConfig.hostRewrite,
+              hostname,
+            );
           }
           return cloned;
         });
@@ -1248,9 +1483,7 @@ function generateRouteRuleBackends(
                 weight: targetBackendConfig.weight,
                 maxConnections: targetBackendConfig.maxConnections,
                 backup: targetBackendConfig.isBackup,
-                ssl: targetBackendConfig.protocol === "https",
-                sni: targetBackendConfig.protocol === "https",
-                sniHost: targetBackendConfig.hostRewrite || undefined,
+                ...serverTlsFields(targetBackendConfig, hostname),
                 healthCheck: {
                   enabled: targetBackendConfig.healthCheckEnabled,
                   path: targetBackendConfig.healthCheckPath,
@@ -1900,6 +2133,11 @@ export function generateHAProxyConfigWithSites(
     });
 
     config.frontends.push(httpsFrontend);
+  }
+
+  // Site hostnames were filtered out above, but their domain HSTS settings still apply
+  if (httpsFrontend) {
+    httpsFrontend.hsts = buildHstsPolicy(domains);
   }
 
   // Add sites-lookup backend (single backend for all sites)

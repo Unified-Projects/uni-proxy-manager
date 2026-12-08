@@ -5,7 +5,7 @@ import { certificates, dnsProviders, domains } from "@uni-proxy-manager/database
 import { eq } from "drizzle-orm";
 import { getAcmeConfig, getCertsDir } from "@uni-proxy-manager/shared/config";
 import { getRedisClient } from "@uni-proxy-manager/shared/redis";
-import { mkdir, writeFile, readFile } from "fs/promises";
+import { chmod, mkdir, writeFile, readFile } from "fs/promises";
 import { join } from "path";
 import * as acme from "acme-client";
 import {
@@ -91,11 +91,14 @@ export async function processCertificateIssue(
 
     console.log(`[CertIssue] Using ACME account: ${account.status}`);
 
-    // Create certificate private key
-    const [certificateKey, certificateCsr] = await acme.crypto.createCsr({
-      commonName: hostname,
-      altNames: altNames || [],
-    });
+    const certificateKey = await acme.crypto.createPrivateEcdsaKey("P-384");
+    const [, certificateCsr] = await acme.crypto.createCsr(
+      {
+        commonName: hostname,
+        altNames: altNames || [],
+      },
+      certificateKey,
+    );
 
     // Create order
     const order = await client.createOrder({
@@ -167,7 +170,9 @@ export async function processCertificateIssue(
     // Write certificate files
     const keyContent = certificateKey.toString();
     await writeFile(certPath, cert);
-    await writeFile(keyPath, keyContent);
+    await writeFile(keyPath, keyContent, { mode: 0o600 });
+    // The mode only applies on creation; renewals overwrite an existing file
+    await chmod(keyPath, 0o600);
     await writeFile(chainPath, chain);
     await writeFile(fullchainPath, certificate);
     await writeFile(haproxyPemPath, `${keyContent}\n${certificate}`);
@@ -283,7 +288,7 @@ async function getOrCreateAccountKey(): Promise<Buffer> {
     console.log("[CertIssue] Creating new ACME account key");
     await mkdir(accountDir, { recursive: true });
     const accountKey = await acme.crypto.createPrivateKey();
-    await writeFile(ACME_ACCOUNT_KEY_PATH, accountKey);
+    await writeFile(ACME_ACCOUNT_KEY_PATH, accountKey, { mode: 0o600 });
     return accountKey;
   }
 }

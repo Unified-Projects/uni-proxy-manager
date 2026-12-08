@@ -9,7 +9,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "8404:8404"
     volumes:
       - ./data/haproxy:/usr/local/etc/haproxy:ro
       - ./data/certificates:/data/certificates:ro
@@ -18,7 +17,7 @@ services:
     networks:
       - proxy-network
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:8404/stats || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8405/healthz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -88,8 +87,10 @@ services:
       # Redis connection (set UNI_PROXY_MANAGER_REDIS_URL in .env for password auth, e.g., redis://:password@redis:6379)
       UNI_PROXY_MANAGER_REDIS_URL: ${UNI_PROXY_MANAGER_REDIS_URL:-redis://redis:6379}
       UNI_PROXY_MANAGER_HAPROXY_SOCKET: /var/run/haproxy/haproxy.sock
+      # The API image runs as uid/gid 1001; HAProxy hands the admin socket to that
+      # group, which only works when HAProxy starts as root
+      UNI_PROXY_MANAGER_HAPROXY_SOCKET_GID: "1001"
       UNI_PROXY_MANAGER_HAPROXY_CONFIG_PATH: /data/haproxy/haproxy.cfg
-      UNI_PROXY_MANAGER_HAPROXY_STATS_URL: http://haproxy:8404/stats
       UNI_PROXY_MANAGER_CERTIFICATES_PATH: /data/certificates
       UNI_PROXY_MANAGER_ERROR_PAGES_PATH: /data/error-pages
       UNI_PROXY_MANAGER_ACME_EMAIL: ${UNI_PROXY_MANAGER_ACME_EMAIL}
@@ -127,7 +128,6 @@ services:
       UNI_PROXY_MANAGER_REDIS_URL: ${UNI_PROXY_MANAGER_REDIS_URL:-redis://redis:6379}
       UNI_PROXY_MANAGER_HAPROXY_SOCKET: /var/run/haproxy/haproxy.sock
       UNI_PROXY_MANAGER_HAPROXY_CONFIG_PATH: /data/haproxy/haproxy.cfg
-      UNI_PROXY_MANAGER_HAPROXY_STATS_URL: http://haproxy:8404/stats
       UNI_PROXY_MANAGER_CERTIFICATES_PATH: /data/certificates
       UNI_PROXY_MANAGER_ERROR_PAGES_PATH: /data/error-pages
       UNI_PROXY_MANAGER_ACME_EMAIL: ${UNI_PROXY_MANAGER_ACME_EMAIL}

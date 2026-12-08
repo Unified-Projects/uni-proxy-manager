@@ -53,6 +53,11 @@ import {
   type CertificateForServing,
 } from "@uni-proxy-manager/shared/domain-status";
 import { isExtensionEnabled } from "../extensions";
+import {
+  collectBackendCaFiles,
+  syncBackendCaFiles,
+  type BackendCaFile,
+} from "../utils/backend-tls";
 import { writeFile, readFile, stat } from "fs/promises";
 import { join } from "path";
 import { exec } from "child_process";
@@ -211,7 +216,7 @@ app.get("/config", async (c) => {
 // Preview config (generate without applying)
 app.get("/config/preview", async (c) => {
   try {
-    const config = await generateConfig();
+    const { config } = await generateConfig();
 
     return c.text(redactConfig(config), 200, {
       "Content-Type": "text/plain",
@@ -226,7 +231,7 @@ app.get("/config/preview", async (c) => {
 app.get("/config/diff", async (c) => {
   try {
     const configPath = getHaproxyConfigPath();
-    const proposedConfig = redactConfig(await generateConfig());
+    const proposedConfig = redactConfig((await generateConfig()).config);
 
     let currentConfig: string | null = null;
     try {
@@ -283,7 +288,10 @@ app.post("/reload", async (c) => {
 
   try {
     // Generate new config
-    const newConfig = await generateConfig();
+    const { config: newConfig, caFiles } = await generateConfig();
+    const caFilesChanged = await syncBackendCaFiles(getCertsDir(), caFiles, {
+      prune: true,
+    });
 
     // Check if config has changed
     const configPath = getHaproxyConfigPath();
@@ -295,7 +303,7 @@ app.post("/reload", async (c) => {
       // Config doesn't exist yet
     }
 
-    if (!force && currentConfig === newConfig) {
+    if (!force && !caFilesChanged && currentConfig === newConfig) {
       return c.json({
         success: true,
         message: "Config unchanged, no reload needed",
@@ -396,7 +404,8 @@ app.post("/reload", async (c) => {
 app.post("/apply", async (c) => {
   try {
     // Generate new config
-    const newConfig = await generateConfig();
+    const { config: newConfig, caFiles } = await generateConfig();
+    await syncBackendCaFiles(getCertsDir(), caFiles, { prune: true });
 
     // Write config
     const configPath = getHaproxyConfigPath();
@@ -413,7 +422,14 @@ app.post("/apply", async (c) => {
   }
 });
 
-async function generateConfig(): Promise<string> {
+/**
+ * Render the HAProxy config from the database. Backend CA bundles the config
+ * refers to are returned rather than written, so previews leave disk alone.
+ */
+async function generateConfig(): Promise<{
+  config: string;
+  caFiles: BackendCaFile[];
+}> {
   const allDomains = await db.query.domains.findMany({
     with: {
       backends: true,
@@ -498,6 +514,24 @@ async function generateConfig(): Promise<string> {
     existing.push(link.sharedBackend);
     sharedBackendsByDomain.set(link.domainId, existing);
   }
+
+  const backendCaFiles = collectBackendCaFiles(
+    certsDir,
+    "backend",
+    allDomains.flatMap((d) => d.backends),
+  );
+  const sharedBackendCaFiles = collectBackendCaFiles(certsDir, "shared", [
+    ...new Map(
+      [...sharedBackendsByDomain.values()].flat().map((sb) => [sb.id, sb]),
+    ).values(),
+  ]);
+  const caFiles = [...backendCaFiles, ...sharedBackendCaFiles];
+  const backendCaPaths = new Map(
+    backendCaFiles.map((file) => [file.backendId, file.path]),
+  );
+  const sharedBackendCaPaths = new Map(
+    sharedBackendCaFiles.map((file) => [file.backendId, file.path]),
+  );
 
   // Build certificate coverage map for wildcard matching
   // Maps hostnames to their covering domain (for certificate path lookup)
@@ -649,6 +683,10 @@ async function generateConfig(): Promise<string> {
       hostname: domain.hostname,
       sslEnabled,
       forceHttps: domain.forceHttps && sslEnabled,
+      hsts: {
+        enabled: domain.hstsEnabled,
+        includeSubdomains: domain.hstsIncludeSubdomains,
+      },
       maintenanceEnabled: domain.maintenanceEnabled,
       maintenanceBypassIps: (domain.maintenanceBypassIps as string[]) || [],
       errorPagePath: domain.errorPageId
@@ -702,6 +740,9 @@ async function generateConfig(): Promise<string> {
               hostRewrite: b.hostRewrite || undefined,
               pathPrefixAdd: b.pathPrefixAdd || undefined,
               pathPrefixStrip: b.pathPrefixStrip || undefined,
+              tlsVerify: b.tlsVerify,
+              tlsCaFile: backendCaPaths.get(b.id),
+              tlsLegacyCiphers: b.tlsLegacyCiphers,
             };
           }),
         // Materialize shared backends for this domain
@@ -726,6 +767,9 @@ async function generateConfig(): Promise<string> {
           hostRewrite: sb.hostRewrite || undefined,
           pathPrefixAdd: sb.pathPrefixAdd || undefined,
           pathPrefixStrip: sb.pathPrefixStrip || undefined,
+          tlsVerify: sb.tlsVerify,
+          tlsCaFile: sharedBackendCaPaths.get(sb.id),
+          tlsLegacyCiphers: sb.tlsLegacyCiphers,
         })),
       ],
       // Subdomain aliases
@@ -937,7 +981,7 @@ async function generateConfig(): Promise<string> {
     });
     sitesHAConfig.clusterPeers =
       clusterPeers.length > 0 ? clusterPeers : undefined;
-    return renderHAProxyConfig(sitesHAConfig);
+    return { config: renderHAProxyConfig(sitesHAConfig), caFiles };
   }
 
   // Fetch cluster peers for HAProxy peers section (stick-table replication)
@@ -956,7 +1000,7 @@ async function generateConfig(): Promise<string> {
     });
     completeHAConfig.clusterPeers =
       clusterPeers.length > 0 ? clusterPeers : undefined;
-    return renderHAProxyConfig(completeHAConfig);
+    return { config: renderHAProxyConfig(completeHAConfig), caFiles };
   }
 
   const baseHAConfig = generateHAProxyConfig(domainConfigs, {
@@ -965,7 +1009,7 @@ async function generateConfig(): Promise<string> {
   });
   baseHAConfig.clusterPeers =
     clusterPeers.length > 0 ? clusterPeers : undefined;
-  return renderHAProxyConfig(baseHAConfig);
+  return { config: renderHAProxyConfig(baseHAConfig), caFiles };
 }
 
 async function fetchClusterPeers(): Promise<HAProxyClusterPeer[]> {

@@ -102,6 +102,14 @@ const envSchema = z.object({
   UNI_PROXY_MANAGER_HAPROXY_SOCKET: z.string().default("/var/run/haproxy/haproxy.sock"),
   UNI_PROXY_MANAGER_HAPROXY_CONFIG_PATH: z.string().default("/data/haproxy/haproxy.cfg"),
   UNI_PROXY_MANAGER_HAPROXY_STATS_URL: z.string().default("http://localhost:8404/stats"),
+  // Group for the admin socket; HAProxy can only change it when started as root.
+  UNI_PROXY_MANAGER_HAPROXY_SOCKET_GID: z.coerce.number().int().nonnegative().optional(),
+  UNI_PROXY_MANAGER_HAPROXY_HEALTH_BIND: z.string().default("127.0.0.1:8405"),
+  // X25519MLKEM768 needs HAProxy linked against OpenSSL 3.5+ or AWS-LC; HAProxy refuses to start otherwise.
+  UNI_PROXY_MANAGER_HAPROXY_TLS_MLKEM: z
+    .union([z.boolean(), z.string()])
+    .transform(coerceBoolean)
+    .default(true),
 
   // File paths
   UNI_PROXY_MANAGER_CERTS_DIR: z.string().default("/data/certificates"),
@@ -140,6 +148,7 @@ const envSchema = z.object({
   // HAProxy Stats Protection
   UNI_PROXY_MANAGER_STATS_USER: z.string().default("admin"),
   UNI_PROXY_MANAGER_STATS_PASSWORD: z.string().optional(),
+  UNI_PROXY_MANAGER_STATS_BIND: z.string().default("127.0.0.1:8404"),
 
   // Analytics extension
   UNI_PROXY_MANAGER_ANALYTICS_ENDPOINT: z.string().optional(),
@@ -294,11 +303,29 @@ export function getAuthConfig(): { enabled: boolean; apiKey: string } {
   return { enabled: true, apiKey };
 }
 
-export function getStatsConfig(): { user: string; password: string | undefined } {
+export function getStatsConfig(): {
+  user: string;
+  password: string | undefined;
+  bind: string;
+} {
   const env = getEnv();
   return {
     user: env.UNI_PROXY_MANAGER_STATS_USER,
-    password: env.UNI_PROXY_MANAGER_STATS_PASSWORD,
+    password: env.UNI_PROXY_MANAGER_STATS_PASSWORD || undefined,
+    bind: env.UNI_PROXY_MANAGER_STATS_BIND,
+  };
+}
+
+export function getHaproxyRuntimeConfig(): {
+  socketGid: number | undefined;
+  healthBind: string;
+  tlsMlkem: boolean;
+} {
+  const env = getEnv();
+  return {
+    socketGid: env.UNI_PROXY_MANAGER_HAPROXY_SOCKET_GID,
+    healthBind: env.UNI_PROXY_MANAGER_HAPROXY_HEALTH_BIND,
+    tlsMlkem: env.UNI_PROXY_MANAGER_HAPROXY_TLS_MLKEM,
   };
 }
 

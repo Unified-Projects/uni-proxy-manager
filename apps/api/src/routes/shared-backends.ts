@@ -13,6 +13,7 @@ import { Queue } from "bullmq";
 import { getRedisClient } from "@uni-proxy-manager/shared/redis";
 import { QUEUES } from "@uni-proxy-manager/queue";
 import type { SharedBackendSyncJobData } from "@uni-proxy-manager/queue";
+import { hostRewriteSchema, resolveCaBundleInput } from "../utils/backend-tls";
 
 const app = new Hono();
 
@@ -33,9 +34,13 @@ const createSharedBackendSchema = z.object({
   healthCheckRise: z.number().int().min(1).default(2),
   enabled: z.boolean().default(true),
   isBackup: z.boolean().default(false),
-  hostRewrite: z.string().optional(),
+  hostRewrite: hostRewriteSchema.optional(),
   pathPrefixAdd: z.string().optional(),
   pathPrefixStrip: z.string().optional(),
+  // Upstream TLS (HTTPS backends only); null or "" clears the custom CA
+  tlsVerify: z.boolean().default(true),
+  tlsCaPem: z.string().nullable().optional(),
+  tlsLegacyCiphers: z.boolean().default(false),
 });
 
 const updateSharedBackendSchema = createSharedBackendSchema.partial().omit({ name: true }).extend({
@@ -101,10 +106,16 @@ app.post("/", zValidator("json", createSharedBackendSchema), async (c) => {
       return c.json({ error: "A shared backend with this name already exists" }, 409);
     }
 
+    const { tlsCaPem: tlsCaPemInput, ...fields } = data;
+    const caBundle = resolveCaBundleInput(tlsCaPemInput);
+    if (!caBundle.ok) {
+      return c.json({ error: caBundle.error }, 400);
+    }
+
     const id = nanoid();
     const [created] = await db
       .insert(sharedBackends)
-      .values({ ...data, id })
+      .values({ ...fields, id, tlsCaPem: caBundle.pem ?? null })
       .returning();
 
     return c.json({ sharedBackend: created }, 201);
@@ -167,9 +178,19 @@ app.put("/:id", zValidator("json", updateSharedBackendSchema), async (c) => {
       }
     }
 
+    const { tlsCaPem: tlsCaPemInput, ...fields } = data;
+    const caBundle = resolveCaBundleInput(tlsCaPemInput);
+    if (!caBundle.ok) {
+      return c.json({ error: caBundle.error }, 400);
+    }
+
     const [updated] = await db
       .update(sharedBackends)
-      .set({ ...data, updatedAt: new Date() })
+      .set({
+        ...fields,
+        ...(caBundle.pem !== undefined && { tlsCaPem: caBundle.pem }),
+        updatedAt: new Date(),
+      })
       .where(eq(sharedBackends.id, id))
       .returning();
 

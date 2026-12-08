@@ -109,7 +109,9 @@ services:
       UNI_PROXY_MANAGER_ACME_EMAIL: "test@example.com"
       UNI_PROXY_MANAGER_ACME_STAGING: "true"
       UNI_PROXY_MANAGER_HAPROXY_SOCKET: "/var/run/haproxy/haproxy.sock"
-      UNI_PROXY_MANAGER_HAPROXY_STATS_URL: "http://visual-haproxy:8404/stats"
+      # The API image runs as uid/gid 1001; HAProxy hands the admin socket to that
+      # group, which only works when HAProxy starts as root
+      UNI_PROXY_MANAGER_HAPROXY_SOCKET_GID: "1001"
       NODE_ENV: "production"
       # Sites extension configuration
       UNI_PROXY_MANAGER_SITES_ENABLED: "true"
@@ -203,7 +205,6 @@ services:
     user: root
     ports:
       - "80:80"
-      - "8404:8404"
     volumes:
       - ./visual-test-data/haproxy:/usr/local/etc/haproxy:rw
       - ./visual-test-data/certificates:/data/certificates:ro
@@ -211,7 +212,7 @@ services:
       - haproxy-socket:/var/run/haproxy:rw
     healthcheck:
       test:
-        ["CMD-SHELL", "wget -q --spider http://localhost:8404/stats || exit 1"]
+        ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8405/healthz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3

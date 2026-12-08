@@ -26,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  Textarea,
   useToast,
 } from "@uni-proxy-manager/ui";
 import { useCreateBackend } from "@/hooks/use-backends";
@@ -38,6 +39,9 @@ const formSchema = z.object({
   address: z.string().optional(),
   port: z.coerce.number().min(1).max(65535).optional(),
   protocol: z.enum(["http", "https"]),
+  tlsVerify: z.boolean(),
+  tlsCaPem: z.string().optional(),
+  tlsLegacyCiphers: z.boolean(),
   // Site backend fields
   siteId: z.string().optional(),
   // Common fields
@@ -88,6 +92,9 @@ export function CreateBackendDialog({
       address: "",
       port: 80,
       protocol: "http",
+      tlsVerify: true,
+      tlsCaPem: "",
+      tlsLegacyCiphers: false,
       siteId: "",
       weight: 100,
       loadBalanceMethod: "roundrobin",
@@ -102,6 +109,8 @@ export function CreateBackendDialog({
   });
 
   const backendType = form.watch("backendType");
+  const protocol = form.watch("protocol");
+  const tlsVerify = form.watch("tlsVerify");
 
   const onSubmit = async (data: FormData) => {
     try {
@@ -112,6 +121,9 @@ export function CreateBackendDialog({
         address: data.backendType === "static" ? data.address : undefined,
         port: data.backendType === "static" ? data.port : undefined,
         protocol: data.protocol,
+        tlsVerify: data.tlsVerify,
+        tlsCaPem: data.tlsCaPem?.trim() ? data.tlsCaPem : undefined,
+        tlsLegacyCiphers: data.tlsLegacyCiphers,
         siteId: data.backendType === "site" ? data.siteId : undefined,
         weight: data.weight,
         loadBalanceMethod: data.loadBalanceMethod,
@@ -320,6 +332,76 @@ export function CreateBackendDialog({
                 )}
               />
             </div>
+
+            {backendType === "static" && protocol === "https" && (
+              <div className="space-y-3 rounded-lg border p-4">
+                <FormField
+                  control={form.control}
+                  name="tlsVerify"
+                  render={({ field }) => (
+                    <FormItem className="flex flex-row items-center justify-between">
+                      <div className="space-y-0.5">
+                        <FormLabel>Verify Certificate</FormLabel>
+                        <FormDescription>
+                          Check the origin certificate against the hostname and trusted CAs
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+
+                {tlsVerify && (
+                  <FormField
+                    control={form.control}
+                    name="tlsCaPem"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Custom CA (optional)</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            className="font-mono text-xs"
+                            rows={4}
+                            placeholder="-----BEGIN CERTIFICATE-----"
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          PEM bundle used instead of the system trust store
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+
+                <FormField
+                  control={form.control}
+                  name="tlsLegacyCiphers"
+                  render={({ field }) => (
+                    <FormItem className="flex flex-row items-center justify-between">
+                      <div className="space-y-0.5">
+                        <FormLabel>Legacy TLS 1.2 Ciphers</FormLabel>
+                        <FormDescription>
+                          Also offer CBC and RSA key exchange suites, for origins that support nothing newer
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              </div>
+            )}
 
             <FormField
               control={form.control}

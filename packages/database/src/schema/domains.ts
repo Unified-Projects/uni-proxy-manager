@@ -34,6 +34,11 @@ export const domains = pgTable(
     // SSL settings
     sslEnabled: boolean("ssl_enabled").notNull().default(true),
     forceHttps: boolean("force_https").notNull().default(true),
+    // Strict-Transport-Security on HTTPS responses, sent only with forceHttps.
+    // The column defaults leave existing domains off; the API turns it on for
+    // new domains.
+    hstsEnabled: boolean("hsts_enabled").notNull().default(false),
+    hstsIncludeSubdomains: boolean("hsts_include_subdomains").notNull().default(false),
 
     // ACME certificate settings
     acmeVerificationMethod: acmeVerificationMethodEnum("acme_verification_method").default("dns-01"),
