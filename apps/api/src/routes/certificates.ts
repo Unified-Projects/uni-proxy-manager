@@ -468,7 +468,8 @@ app.post("/upload", async (c) => {
       return c.json({ error: "Invalid certificate format. Expected PEM format." }, 400);
     }
 
-    if (!keyContent.includes("BEGIN PRIVATE KEY") && !keyContent.includes("BEGIN RSA PRIVATE KEY")) {
+    const keyMarkers = ["BEGIN PRIVATE KEY", "BEGIN RSA PRIVATE KEY", "BEGIN EC PRIVATE KEY"];
+    if (!keyMarkers.some((marker) => keyContent.includes(marker))) {
       return c.json({ error: "Invalid private key format. Expected PEM format." }, 400);
     }
 
