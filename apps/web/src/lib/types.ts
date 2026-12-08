@@ -19,6 +19,8 @@ export interface Domain {
   statusComputed?: ComputedDomainStatus; // New computed status
   sslEnabled: boolean;
   forceHttps: boolean;
+  hstsEnabled: boolean;
+  hstsIncludeSubdomains: boolean;
   acmeVerificationMethod?: "dns-01" | "http-01" | "none";
   acmeDnsProviderId?: string | null;
   maintenanceEnabled: boolean;
@@ -57,6 +59,8 @@ export interface UpdateDomainData {
   status?: DomainStatus;
   sslEnabled?: boolean;
   forceHttps?: boolean;
+  hstsEnabled?: boolean;
+  hstsIncludeSubdomains?: boolean;
   acmeVerificationMethod?: "dns-01" | "http-01" | "none";
   acmeDnsProviderId?: string | null;
   errorPageId?: string | null;
@@ -118,6 +122,9 @@ export interface Backend {
   hostRewrite: string | null;
   pathPrefixAdd: string | null;
   pathPrefixStrip: string | null;
+  tlsVerify: boolean;
+  tlsCaPem: string | null;
+  tlsLegacyCiphers: boolean;
   createdAt: string;
   updatedAt: string;
   // Relations
@@ -151,6 +158,9 @@ export interface CreateBackendData {
   hostRewrite?: string;
   pathPrefixAdd?: string;
   pathPrefixStrip?: string;
+  tlsVerify?: boolean;
+  tlsCaPem?: string | null;
+  tlsLegacyCiphers?: boolean;
 }
 
 export interface UpdateBackendData {
@@ -175,6 +185,9 @@ export interface UpdateBackendData {
   hostRewrite?: string | null;
   pathPrefixAdd?: string | null;
   pathPrefixStrip?: string | null;
+  tlsVerify?: boolean;
+  tlsCaPem?: string | null;
+  tlsLegacyCiphers?: boolean;
 }
 
 // Certificate types
@@ -838,6 +851,9 @@ export interface SharedBackend {
   hostRewrite: string | null;
   pathPrefixAdd: string | null;
   pathPrefixStrip: string | null;
+  tlsVerify: boolean;
+  tlsCaPem: string | null;
+  tlsLegacyCiphers: boolean;
   createdAt: string;
   updatedAt: string;
   // Populated by list endpoint
@@ -866,6 +882,9 @@ export interface CreateSharedBackendData {
   hostRewrite?: string;
   pathPrefixAdd?: string;
   pathPrefixStrip?: string;
+  tlsVerify?: boolean;
+  tlsCaPem?: string | null;
+  tlsLegacyCiphers?: boolean;
 }
 
 export interface UpdateSharedBackendData extends Partial<CreateSharedBackendData> {}
