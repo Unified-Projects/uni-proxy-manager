@@ -99,6 +99,7 @@ jobs:
             dockerfile: apps/api/Dockerfile
           - name: console
             dockerfile: apps/web/Dockerfile
+            platforms: linux/amd64
           - name: worker
             dockerfile: apps/workers/Dockerfile
           - name: migrator
@@ -164,7 +165,7 @@ jobs:
           tags: |
             ${{ env.DOCKER_USERNAME }}/uni-proxy-${{ matrix.image.name }}:${{ needs.check-version.outputs.version }}
             ${{ env.DOCKER_USERNAME }}/uni-proxy-${{ matrix.image.name }}:latest
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.image.platforms || 'linux/amd64,linux/arm64' }}
           pull: true
           no-cache: true
 
