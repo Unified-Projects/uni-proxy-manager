@@ -23,7 +23,7 @@ RUN touch src/main.rs && \
     cargo build --release
 
 # Runtime stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Install runtime dependencies
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
