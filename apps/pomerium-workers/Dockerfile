@@ -1,4 +1,4 @@
-FROM oven/bun:1.4-alpine AS builder
+FROM oven/bun:1.5-alpine AS builder
 
 WORKDIR /app
 
@@ -32,7 +32,7 @@ COPY tsconfig.json ./
 # Build packages
 RUN pnpm turbo run build --filter=@uni-proxy-manager/pomerium-workers
 
-FROM oven/bun:1.4-alpine
+FROM oven/bun:1.5-alpine
 
 WORKDIR /app
 
