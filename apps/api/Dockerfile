@@ -1,4 +1,4 @@
-FROM oven/bun:1.4-alpine AS builder
+FROM oven/bun:1.5-alpine AS builder
 
 WORKDIR /app
 
@@ -50,7 +50,7 @@ COPY --chown=appuser:appuser tsconfig.json ./
 # Create a pruned production bundle of the api package
 RUN pnpm --filter=@uni-proxy-manager/api --prod deploy /prod/api
 
-FROM oven/bun:1.4-alpine
+FROM oven/bun:1.5-alpine
 
 WORKDIR /app
 
